@@ -5,14 +5,19 @@ on:
     - cron: "0 3 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
 
       - name: Generate stats card
-        uses: readme-tools/github-readme-stats-action@v1
+        uses: stats-organization/github-readme-stats-action@v2
         with:
           card: stats
           options: username=${{ github.repository_owner }}&show_icons=true
@@ -23,6 +28,33 @@ jobs:
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
+
           git add profile/*.svg
-          git commit -m "Update README cards" || exit 0
-          git push
+          git diff --cached --quiet && exit 0
+
+          MESSAGE="Update README cards"
+
+          if [ "$(git log -1 --pretty=%s)" = "$MESSAGE" ]; then
+            git commit --amend --no-edit
+            git push --force-with-lease
+          else
+            git commit -m "$MESSAGE"
+            git push
+          fi
+
+      - name: Cleanup old workflow runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          workflow_id=$(gh api \
+            "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --jq '.workflow_id')
+
+          gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow_id/runs?status=success&per_page=100" \
+            --jq ".workflow_runs[] | select(.run_number < $GITHUB_RUN_NUMBER) | .id" \
+            > "$RUNNER_TEMP/old-runs.txt"
+
+          while read -r id; do
+            gh run delete "$id" --repo "$GITHUB_REPOSITORY"
+          done < "$RUNNER_TEMP/old-runs.txt"

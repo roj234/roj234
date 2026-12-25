@@ -1,0 +1,45 @@
+name: Cleanup workflow runs
+
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "清理范围"
+        type: choice
+        options:
+          - Update README cards
+          - All workflows
+        default: Update README cards
+        required: true
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete workflow runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCOPE: ${{ inputs.scope }}
+        run: |
+          gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/actions/runs?per_page=100" \
+            --jq '.workflow_runs[] | select(.status == "completed") | [.id, .name] | @tsv' \
+            > runs.tsv
+
+          count=0
+          while IFS=$'\t' read -r id name; do
+            if [[ "$SCOPE" != "All workflows" && "$name" != "$SCOPE" ]]; then
+              continue
+            fi
+
+            echo "Deleting $name (#$id)"
+            gh api --method DELETE \
+              "repos/$GITHUB_REPOSITORY/actions/runs/$id"
+
+            count=$((count + 1))
+          done < runs.tsv
+
+          echo "Deleted $count workflow runs."
